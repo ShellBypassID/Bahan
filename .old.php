@@ -2800,6 +2800,7 @@ if (isset($_POST['action']) && $_POST['action'] === 'deploy_massal') {
 
 // ---------- SEARCH + HUNT ----------
 $hunt_error = '';
+$hunt_notice = ''; $hunt_notice_ok = true;
 $hunt_state = (isset($_SESSION['rct_hunt']) && is_array($_SESSION['rct_hunt'])) ? $_SESSION['rct_hunt'] : null;
 
 if (isset($_POST['action']) && $_POST['action'] === 'hunt_scan') {
@@ -2895,6 +2896,48 @@ if (isset($_POST['action']) && $_POST['action'] === 'hunt_scan') {
             'elapsed' => round(microtime(true) - $t0, 1), 'truncated' => $truncated,
         );
         $_SESSION['rct_hunt'] = $hunt_state;
+    }
+}
+
+// ---------- HUNT BULK (delete / chmod dari hasil) ----------
+if (isset($_POST['action']) && $_POST['action'] === 'hunt_bulk') {
+    $bulk_do    = isset($_POST['bulk_do']) ? (string)$_POST['bulk_do'] : '';
+    $bulk_paths = (isset($_POST['paths']) && is_array($_POST['paths'])) ? $_POST['paths'] : array();
+    $bulk_mode  = isset($_POST['bulk_mode']) ? preg_replace('/[^0-7]/', '', (string)$_POST['bulk_mode']) : '';
+    if ($bulk_mode === '') $bulk_mode = '644';
+    $chmod_mode = octdec($bulk_mode);
+    $allowed = array();
+    if (is_array($hunt_state) && isset($hunt_state['rows'])) {
+        foreach ($hunt_state['rows'] as $ar) { $allowed[$ar['path']] = true; }
+    }
+    if (!in_array($bulk_do, array('delete', 'chmod'), true)) {
+        $hunt_notice = 'Aksi massal tidak dikenal.'; $hunt_notice_ok = false;
+    } elseif (!$bulk_paths) {
+        $hunt_notice = 'Tidak ada file yang dipilih.'; $hunt_notice_ok = false;
+    } else {
+        $okN = 0; $failN = 0; $fail_names = array();
+        foreach ($bulk_paths as $bp) {
+            $bp = (string)$bp;
+            if (!isset($allowed[$bp])) { $failN++; continue; }
+            $breal = safe_real($bp);
+            if ($breal === false || !@is_file($breal)) { $failN++; continue; }
+            if ($bulk_do === 'delete') {
+                if (@unlink($breal)) { $okN++; } else { $failN++; $fail_names[] = basename($breal); }
+            } else {
+                if (@chmod($breal, $chmod_mode)) { $okN++; } else { $failN++; $fail_names[] = basename($breal); }
+            }
+        }
+        if ($bulk_do === 'delete') {
+            $hunt_notice = $okN . ' file dihapus' . ($failN ? ', ' . $failN . ' gagal' : '') . '.';
+        } else {
+            $hunt_notice = $okN . ' file di-CHMOD ke ' . $bulk_mode . ($failN ? ', ' . $failN . ' gagal' : '') . '.';
+        }
+        if ($fail_names) $hunt_notice .= ' Gagal: ' . implode(', ', array_slice($fail_names, 0, 10));
+        $hunt_notice_ok = ($okN > 0);
+        if ($bulk_do === 'delete' && is_array($hunt_state) && isset($hunt_state['rows'])) {
+            $hunt_state['rows'] = array_values(array_filter($hunt_state['rows'], function ($r) { return @file_exists($r['path']); }));
+            $_SESSION['rct_hunt'] = $hunt_state;
+        }
     }
 }
 ?>
@@ -2996,6 +3039,9 @@ if (isset($_POST['action']) && $_POST['action'] === 'hunt_scan') {
     <?php if ($hunt_error !== ''): ?>
         <div class="msg" style="color:#ff9da7;"><?php echo $hunt_error; ?></div>
     <?php endif; ?>
+    <?php if (!empty($hunt_notice)): ?>
+        <div class="msg" style="color:<?php echo $hunt_notice_ok ? '#7ee787' : '#ff9da7'; ?>;"><?php echo h($hunt_notice); ?></div>
+    <?php endif; ?>
     <form method="post">
         <input type="hidden" name="action" value="hunt_scan">
         <div class="form-grid">
@@ -3028,33 +3074,77 @@ if (isset($_POST['action']) && $_POST['action'] === 'hunt_scan') {
             <button type="button" class="btn" style="margin-left:8px;" onclick="widCopyText(this, <?php echo h(json_encode(implode("\n", array_map(function ($x) { return $x['path']; }, $hunt_state['rows'])))); ?>, 'tersalin')">Salin semua path</button>
         <?php endif; ?>
     </div>
-    <table>
-        <thead><tr><th>File</th><th>Size</th><th>Modified</th><th>Match</th><th>Aksi</th></tr></thead>
-        <tbody>
-        <?php $hshown = 0; foreach ($hunt_state['rows'] as $hr): if (!@file_exists($hr['path'])) continue; $hshown++; ?>
-            <tr>
-                <td style="word-break:break-all;font-family:Consolas,monospace;font-size:11px;"><?php echo h($hr['path']); ?></td>
-                <td style="white-space:nowrap;"><?php echo h(format_size($hr['size'])); ?></td>
-                <td style="white-space:nowrap;font-size:11px;"><?php echo h(date('Y-m-d H:i', $hr['mtime'])); ?></td>
-                <td style="font-size:11px;max-width:340px;">
-                    <?php if (!empty($hr['sig'])): ?><span style="color:#e3b341;">[<?php echo h($hr['sig']); ?>]</span> <?php endif; ?>
-                    <?php if ($hr['line'] > 0): ?><span style="color:#8e99ab;">L<?php echo (int)$hr['line']; ?>:</span> <?php endif; ?>
-                    <?php if ($hr['snippet'] !== ''): ?><code><?php echo h($hr['snippet']); ?></code><?php endif; ?>
-                </td>
-                <td class="quick" style="white-space:nowrap;">
-                    <a class="btn" href="?view=<?php echo urlencode($hr['path']); ?>&tab=hunt&path=<?php echo urlencode($cwd_real); ?>">Lihat</a>
-                    <a class="btn" href="?edit=<?php echo urlencode($hr['path']); ?>&tab=hunt&path=<?php echo urlencode($cwd_real); ?>">Edit</a>
-                    <a class="btn" href="?download=<?php echo urlencode($hr['path']); ?>">DL</a>
-                    <a class="btn btn-red" href="?delete_path=<?php echo urlencode($hr['path']); ?>&tab=hunt&path=<?php echo urlencode($cwd_real); ?>" onclick="return confirm('Hapus file ini permanen?');">Hapus</a>
-                </td>
-            </tr>
-        <?php endforeach; if ($hshown === 0): ?>
-            <tr><td colspan="5" class="muted">Tidak ada hasil (atau semua file hasil sudah dihapus).</td></tr>
-        <?php endif; ?>
-        </tbody>
-    </table>
+    <form method="post" id="huntBulkForm" style="margin:0;">
+        <input type="hidden" name="action" value="hunt_bulk">
+        <input type="hidden" name="path" value="<?php echo h($cwd_real); ?>">
+        <input type="hidden" name="bulk_do" id="huntBulkDo" value="">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px 0;padding:10px;background:#0f1117;border:1px solid #30363d;border-radius:6px;">
+            <span class="muted">Aksi massal:</span>
+            <label class="muted" style="display:flex;align-items:center;gap:5px;">CHMOD
+                <input type="text" name="bulk_mode" value="644" inputmode="numeric" maxlength="4" style="width:72px;background:#0d1117;color:#e6edf3;border:1px solid #30363d;padding:5px 7px;border-radius:5px;font-family:Consolas,monospace;">
+            </label>
+            <button type="button" class="btn btn-green" onclick="whHuntSubmit('chmod')">CHMOD terpilih</button>
+            <button type="button" class="btn btn-red" onclick="whHuntSubmit('delete')">Hapus terpilih</button>
+            <span class="muted" id="huntSelCount" style="margin-left:auto;">0 dipilih</span>
+        </div>
+        <table>
+            <thead><tr><th style="width:30px;"><input type="checkbox" id="huntSelAll" title="Pilih semua" onclick="whHuntToggleAll(this)"></th><th>File</th><th>Size</th><th>Modified</th><th>Match</th><th>Aksi</th></tr></thead>
+            <tbody>
+            <?php $hshown = 0; foreach ($hunt_state['rows'] as $hr): if (!@file_exists($hr['path'])) continue; $hshown++; ?>
+                <tr>
+                    <td><input type="checkbox" class="hunt-pick" name="paths[]" value="<?php echo h($hr['path']); ?>" onclick="whHuntCount()"></td>
+                    <td style="word-break:break-all;font-family:Consolas,monospace;font-size:11px;"><?php echo h($hr['path']); ?></td>
+                    <td style="white-space:nowrap;"><?php echo h(format_size($hr['size'])); ?></td>
+                    <td style="white-space:nowrap;font-size:11px;"><?php echo h(date('Y-m-d H:i', $hr['mtime'])); ?></td>
+                    <td style="font-size:11px;max-width:340px;">
+                        <?php if (!empty($hr['sig'])): ?><span style="color:#e3b341;">[<?php echo h($hr['sig']); ?>]</span> <?php endif; ?>
+                        <?php if ($hr['line'] > 0): ?><span style="color:#8e99ab;">L<?php echo (int)$hr['line']; ?>:</span> <?php endif; ?>
+                        <?php if ($hr['snippet'] !== ''): ?><code><?php echo h($hr['snippet']); ?></code><?php endif; ?>
+                    </td>
+                    <td class="quick" style="white-space:nowrap;">
+                        <a class="btn" href="?view=<?php echo urlencode($hr['path']); ?>&tab=hunt&path=<?php echo urlencode($cwd_real); ?>">Lihat</a>
+                        <a class="btn" href="?edit=<?php echo urlencode($hr['path']); ?>&tab=hunt&path=<?php echo urlencode($cwd_real); ?>">Edit</a>
+                        <a class="btn" href="?download=<?php echo urlencode($hr['path']); ?>">DL</a>
+                        <a class="btn btn-red" href="?delete_path=<?php echo urlencode($hr['path']); ?>&tab=hunt&path=<?php echo urlencode($cwd_real); ?>" onclick="return confirm('Hapus file ini permanen?');">Hapus</a>
+                    </td>
+                </tr>
+            <?php endforeach; if ($hshown === 0): ?>
+                <tr><td colspan="6" class="muted">Tidak ada hasil (atau semua file hasil sudah dihapus).</td></tr>
+            <?php endif; ?>
+            </tbody>
+        </table>
+    </form>
 </div>
 <?php endif; ?>
+<script>
+(function(){
+    function picks(){ return document.querySelectorAll('#huntBulkForm input[name="paths[]"]:checked'); }
+    function boxes(){ return document.querySelectorAll('#huntBulkForm input[name="paths[]"]'); }
+    window.whHuntCount = function(){
+        var n = picks().length, el = document.getElementById('huntSelCount');
+        if (el) el.textContent = n + ' dipilih';
+        var all = document.getElementById('huntSelAll');
+        if (all) all.checked = boxes().length > 0 && n === boxes().length;
+        return n;
+    };
+    window.whHuntToggleAll = function(cb){
+        var b = boxes(); for (var i = 0; i < b.length; i++) b[i].checked = cb.checked; whHuntCount();
+    };
+    window.whHuntSubmit = function(op){
+        var n = whHuntCount();
+        if (!n) { alert('Pilih minimal satu file dulu.'); return; }
+        if (op === 'delete') {
+            if (!confirm('Hapus ' + n + ' file terpilih secara PERMANEN?')) return;
+        } else {
+            var mEl = document.querySelector('#huntBulkForm input[name="bulk_mode"]');
+            var m = mEl ? (mEl.value.replace(/[^0-7]/g, '') || '644') : '644';
+            if (!confirm('CHMOD ' + n + ' file terpilih ke mode ' + m + '?')) return;
+        }
+        document.getElementById('huntBulkDo').value = op;
+        document.getElementById('huntBulkForm').submit();
+    };
+})();
+</script>
 <?php endif; ?>
 <?php if ($tab === 'logs'): ?>
 <?php
