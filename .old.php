@@ -2076,7 +2076,7 @@ if (isset($_GET['putty'])) {
         @unlink($pt_dir . '/alive');
         @unlink($pt_dir . '/cmdpipe');
         @unlink($pt_dir . '/bridge.log');
-        @file_put_contents($pt_dir . '/rcfile', "[ -f \"\$HOME/.bashrc\" ] && . \"\$HOME/.bashrc\"\nexport PS1='\\w \\$ '\n");
+        $rcf_ok = (@file_put_contents($pt_dir . '/rcfile', "[ -f \"\$HOME/.bashrc\" ] && . \"\$HOME/.bashrc\"\nexport PS1='\\w \\$ '\n") !== false);
         $py = '';
         $e0 = F('ex'); $o0 = array(); $rc0 = 1;
         @$e0('for p in /usr/bin/python3 /usr/local/bin/python3 /bin/python3 /opt/python3/bin/python3 /usr/local/bin/python3.11 /usr/local/bin/python3.9; do [ -x "$p" ] && { echo "$p"; break; }; done; command -v python3 2>/dev/null', $o0, $rc0);
@@ -2109,7 +2109,10 @@ if (isset($_GET['putty'])) {
             }
             if (!$sh) $sh = which_bin('sh'); if (!$sh) $sh = '/bin/sh';
             $rcf = $pt_dir . '/rcfile';
-            $bit = (strpos(basename($sh), 'bash') !== false) ? '--rcfile ' . escapeshellarg($rcf) . ' ' : '';
+            $bit = '';
+            if (strpos(basename($sh), 'bash') !== false && $rcf !== '' && $rcf_ok) {
+                $bit = '--rcfile ' . escapeshellarg($rcf) . ' ';
+            }
             $pidf = $pt_dir . '/pid.txt';
             @file_put_contents($pidf, '');
             $sbin = '';
